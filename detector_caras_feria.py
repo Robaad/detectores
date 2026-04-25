@@ -1,19 +1,19 @@
 """
 ╔══════════════════════════════════════════════════════╗
-║   DETECTOR DE CARAS EN TIEMPO REAL - FERIA FP DAW   ║
-║   Desarrollado con OpenCV + Python                   ║
+║   DETECTOR DE CARES EN TEMPS REAL - FIRA FP DAW     ║
+║   Desenvolupat amb OpenCV + Pillow + Python          ║
 ╚══════════════════════════════════════════════════════╝
 
-Requisitos:
-    pip install opencv-python numpy
+Requisits:
+    pip install opencv-python numpy pillow
 
-Uso:
+Ús:
     python detector_caras_feria.py
 
-Teclas:
-    Q / ESC → Salir
-    F       → Pantalla completa / ventana
-    R       → Resetear contador máximo
+Tecles:
+    Q / ESC → Eixir
+    F       → Pantalla completa / finestra
+    R       → Reiniciar comptador màxim
 """
 
 import cv2
@@ -21,301 +21,298 @@ import numpy as np
 import time
 import sys
 import os
+from PIL import ImageFont, ImageDraw, Image
 
 
 # ──────────────────────────────────────────────
-#  CONFIGURACIÓN
+#  CONFIGURACIÓ
 # ──────────────────────────────────────────────
-CAMARA_ID       = 0          # 0 = webcam principal
-ANCHO_VENTANA   = 1280
-ALTO_VENTANA    = 720
-ESCALA_DETECCION = 1.2       # scaleFactor de detectMultiScale
-MIN_VECINOS     = 5          # minNeighbors (más alto = menos falsos positivos)
-MIN_CARA_PX     = 60         # tamaño mínimo de cara en píxeles
-FPS_OBJETIVO    = 30
+CAMARA_ID        = 0
+ANCHO_VENTANA    = 1280
+ALTO_VENTANA     = 720
+ESCALA_DETECCIO  = 1.2
+MIN_VEINS        = 5
+MIN_CARA_PX      = 60
+FPS_OBJECTIU     = 30
 
-# Colores BGR
-COLOR_CAJA      = (0,   220, 255)   # cian neón
-COLOR_CAJA2     = (50,  50,  255)   # azul
-COLOR_TEXTO_N   = (0,   255, 180)   # verde neón
-COLOR_FONDO_HUD = (10,   10,  10)   # casi negro
-COLOR_ACENTO    = (255, 80,   0)    # naranja
+# Colors BGR (OpenCV)
+COLOR_CAIXA      = (0,   220, 255)
+COLOR_TEXTO_N    = (0,   255, 180)
+COLOR_ACCENT     = (255,  80,   0)
+
+def bgr2rgb(c): return (c[2], c[1], c[0])
 
 
 # ──────────────────────────────────────────────
-#  UTILIDADES DE DIBUJO
+#  GESTIÓ DE FONTS UNICODE (Pillow)
 # ──────────────────────────────────────────────
 
-def rect_redondeado(img, x1, y1, x2, y2, radio=18, color=(0,220,255), grosor=2):
-    """Dibuja un rectángulo con esquinas redondeadas."""
-    cv2.line(img,  (x1+radio, y1), (x2-radio, y1), color, grosor)
-    cv2.line(img,  (x1+radio, y2), (x2-radio, y2), color, grosor)
-    cv2.line(img,  (x1, y1+radio), (x1, y2-radio), color, grosor)
-    cv2.line(img,  (x2, y1+radio), (x2, y2-radio), color, grosor)
-    cv2.ellipse(img, (x1+radio, y1+radio), (radio, radio), 180,  0,  90, color, grosor)
-    cv2.ellipse(img, (x2-radio, y1+radio), (radio, radio), 270,  0,  90, color, grosor)
-    cv2.ellipse(img, (x1+radio, y2-radio), (radio, radio),  90,  0,  90, color, grosor)
-    cv2.ellipse(img, (x2-radio, y2-radio), (radio, radio),   0,  0,  90, color, grosor)
-
-
-def esquinas_cara(img, x, y, w, h, color, tam=20, grosor=3):
-    """Dibuja solo las esquinas del bounding box (estilo hud)."""
-    pts = [
-        [(x, y+tam),      (x, y),      (x+tam, y)],
-        [(x+w-tam, y),    (x+w, y),    (x+w, y+tam)],
-        [(x, y+h-tam),    (x, y+h),    (x+h-tam+w-w, y+h)],   # fix typo
-        [(x+w, y+h-tam),  (x+w, y+h),  (x+w-tam, y+h)],
+def carregar_font(mida):
+    candidats = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "C:/Windows/Fonts/arial.ttf",
+        "C:/Windows/Fonts/segoeui.ttf",
     ]
-    # Reescribir limpio
-    cv2.line(img, (x,       y),        (x+tam,   y),       color, grosor)
-    cv2.line(img, (x,       y),        (x,       y+tam),   color, grosor)
-    cv2.line(img, (x+w,     y),        (x+w-tam, y),       color, grosor)
-    cv2.line(img, (x+w,     y),        (x+w,     y+tam),   color, grosor)
-    cv2.line(img, (x,       y+h),      (x+tam,   y+h),     color, grosor)
-    cv2.line(img, (x,       y+h),      (x,       y+h-tam), color, grosor)
-    cv2.line(img, (x+w,     y+h),      (x+w-tam, y+h),     color, grosor)
-    cv2.line(img, (x+w,     y+h),      (x+w,     y+h-tam), color, grosor)
+    for path in candidats:
+        if os.path.exists(path):
+            try:
+                return ImageFont.truetype(path, mida)
+            except Exception:
+                continue
+    print("[AVIS] No s'ha trobat cap font TrueType. Els accents podrien no mostrar-se.")
+    return ImageFont.load_default()
+
+_cache_fonts = {}
+def font(mida):
+    if mida not in _cache_fonts:
+        _cache_fonts[mida] = carregar_font(mida)
+    return _cache_fonts[mida]
 
 
-def texto_sombra(img, texto, pos, escala, color, grosor=2, sombra=(0,0,0)):
-    """Texto con sombra para mejor legibilidad."""
-    x, y = pos
-    cv2.putText(img, texto, (x+2, y+2), cv2.FONT_HERSHEY_DUPLEX, escala, sombra, grosor+2, cv2.LINE_AA)
-    cv2.putText(img, texto, (x,   y),   cv2.FONT_HERSHEY_DUPLEX, escala, color,  grosor,   cv2.LINE_AA)
+def text_unicode(img_cv, text, pos, mida, color_bgr, sombra=True):
+    img_pil = Image.fromarray(cv2.cvtColor(img_cv, cv2.COLOR_BGR2RGB))
+    draw    = ImageDraw.Draw(img_pil)
+    f       = font(mida)
+    bbox    = draw.textbbox((0, 0), text, font=f)
+    tw      = bbox[2] - bbox[0]
+    th      = bbox[3] - bbox[1]
+    x, y    = pos
+    color_rgb = bgr2rgb(color_bgr)
+    if sombra:
+        draw.text((x+2, y+2), text, font=f, fill=(0, 0, 0))
+    draw.text((x, y), text, font=f, fill=color_rgb)
+    img_cv[:] = cv2.cvtColor(np.array(img_pil), cv2.COLOR_RGB2BGR)
+    return tw, th
 
 
-def panel_hud(img, x, y, ancho, alto, alpha=0.55):
-    """Panel semitransparente oscuro."""
+def text_mida(text, mida):
+    img_tmp = Image.new("RGB", (1, 1))
+    draw    = ImageDraw.Draw(img_tmp)
+    bbox    = draw.textbbox((0, 0), text, font=font(mida))
+    return bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+
+# ──────────────────────────────────────────────
+#  UTILITATS DE DIBUIX
+# ──────────────────────────────────────────────
+
+def rect_arrodonit(img, x1, y1, x2, y2, radi=18, color=(0,220,255), gruix=2):
+    cv2.line(img,  (x1+radi, y1), (x2-radi, y1), color, gruix)
+    cv2.line(img,  (x1+radi, y2), (x2-radi, y2), color, gruix)
+    cv2.line(img,  (x1, y1+radi), (x1, y2-radi), color, gruix)
+    cv2.line(img,  (x2, y1+radi), (x2, y2-radi), color, gruix)
+    cv2.ellipse(img, (x1+radi, y1+radi), (radi, radi), 180,  0, 90, color, gruix)
+    cv2.ellipse(img, (x2-radi, y1+radi), (radi, radi), 270,  0, 90, color, gruix)
+    cv2.ellipse(img, (x1+radi, y2-radi), (radi, radi),  90,  0, 90, color, gruix)
+    cv2.ellipse(img, (x2-radi, y2-radi), (radi, radi),   0,  0, 90, color, gruix)
+
+
+def cantonades_hud(img, x, y, w, h, color, tam=20, gruix=3):
+    cv2.line(img, (x,   y),   (x+tam, y),     color, gruix)
+    cv2.line(img, (x,   y),   (x,     y+tam), color, gruix)
+    cv2.line(img, (x+w, y),   (x+w-tam, y),   color, gruix)
+    cv2.line(img, (x+w, y),   (x+w,   y+tam), color, gruix)
+    cv2.line(img, (x,   y+h), (x+tam, y+h),   color, gruix)
+    cv2.line(img, (x,   y+h), (x,   y+h-tam), color, gruix)
+    cv2.line(img, (x+w, y+h), (x+w-tam, y+h), color, gruix)
+    cv2.line(img, (x+w, y+h), (x+w, y+h-tam), color, gruix)
+
+
+def panel_hud(img, x, y, ample, alt, alpha=0.55):
     overlay = img.copy()
-    cv2.rectangle(overlay, (x, y), (x+ancho, y+alto), (5, 5, 15), -1)
+    cv2.rectangle(overlay, (x, y), (x+ample, y+alt), (5, 5, 15), -1)
     cv2.addWeighted(overlay, alpha, img, 1-alpha, 0, img)
-    rect_redondeado(img, x, y, x+ancho, y+alto, radio=10,
-                    color=(40, 40, 80), grosor=1)
+    rect_arrodonit(img, x, y, x+ample, y+alt, radi=10, color=(40, 40, 80), gruix=1)
 
 
-def pulso_color(t, c1, c2, velocidad=2.0):
-    """Interpola entre dos colores en el tiempo."""
-    f = (np.sin(t * velocidad) + 1) / 2
+def pols_color(t, c1, c2, velocitat=2.0):
+    f = (np.sin(t * velocitat) + 1) / 2
     return tuple(int(c1[i]*(1-f) + c2[i]*f) for i in range(3))
 
 
 # ──────────────────────────────────────────────
-#  CLASE PRINCIPAL
+#  CLASSE PRINCIPAL
 # ──────────────────────────────────────────────
 
-class DetectorCarasFeria:
+class DetectorCaresFira:
 
     def __init__(self):
-        # Cargar clasificador Haar
         self.cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
         if not os.path.exists(self.cascade_path):
-            print("[ERROR] No se encontró haarcascade_frontalface_default.xml")
+            print("[ERROR] No s'ha trobat haarcascade_frontalface_default.xml")
             sys.exit(1)
         self.detector = cv2.CascadeClassifier(self.cascade_path)
 
-        # Cámara
         self.cap = cv2.VideoCapture(CAMARA_ID)
         if not self.cap.isOpened():
-            print(f"[ERROR] No se puede abrir la cámara {CAMARA_ID}")
+            print(f"[ERROR] No es pot obrir la camara {CAMARA_ID}")
             sys.exit(1)
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH,  ANCHO_VENTANA)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, ALTO_VENTANA)
-        self.cap.set(cv2.CAP_PROP_FPS, FPS_OBJETIVO)
+        self.cap.set(cv2.CAP_PROP_FPS, FPS_OBJECTIU)
 
-        # Estado
-        self.n_caras       = 0
-        self.max_caras     = 0
+        self.max_cares     = 0
         self.pantalla_comp = False
-        self.t_inicio      = time.time()
-        self.historial     = []     # últimas N detecciones para suavizar
-        self.SUAVIZADO     = 5      # frames de media móvil
-
-        # FPS
+        self.t_inici       = time.time()
+        self.historial     = []
+        self.SUAVITZAT     = 5
         self.fps_real      = 0
         self.t_frame_prev  = time.time()
 
-        print("╔══════════════════════════════════╗")
-        print("║  DETECTOR DE CARAS - FERIA FP    ║")
-        print("╠══════════════════════════════════╣")
-        print("║  Q / ESC  →  Salir               ║")
-        print("║  F        →  Pantalla completa   ║")
-        print("║  R        →  Reset máximo        ║")
-        print("╚══════════════════════════════════╝")
+        # Precalentar fonts
+        for mida in [17, 18, 20, 22, 26, 30, 52, 88]:
+            font(mida)
 
-    # ─── DETECCIÓN ───────────────────────────
+        print("Detector de Cares - Fira FP")
+        print("Q/ESC=Eixir  F=Pantalla completa  R=Reinicia")
 
     def detectar(self, frame):
         gris = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         gris = cv2.equalizeHist(gris)
-        caras = self.detector.detectMultiScale(
+        cares = self.detector.detectMultiScale(
             gris,
-            scaleFactor=ESCALA_DETECCION,
-            minNeighbors=MIN_VECINOS,
+            scaleFactor=ESCALA_DETECCIO,
+            minNeighbors=MIN_VEINS,
             minSize=(MIN_CARA_PX, MIN_CARA_PX),
             flags=cv2.CASCADE_SCALE_IMAGE
         )
-        return caras if len(caras) > 0 else []
+        return cares if len(cares) > 0 else []
 
-    def suavizar_conteo(self, n):
+    def suavitzar(self, n):
         self.historial.append(n)
-        if len(self.historial) > self.SUAVIZADO:
+        if len(self.historial) > self.SUAVITZAT:
             self.historial.pop(0)
         return int(round(sum(self.historial) / len(self.historial)))
 
-    # ─── DIBUJO DE CARAS ─────────────────────
-
-    def dibujar_caras(self, frame, caras, t):
-        for i, (x, y, w, h) in enumerate(caras):
-            # Color que pulsa suavemente por cara
-            color_vivo = pulso_color(t + i*0.7, COLOR_CAJA, (0, 255, 120))
-
-            # Relleno translúcido
-            overlay = frame.copy()
-            cv2.rectangle(overlay, (x, y), (x+w, y+h), color_vivo, -1)
+    def dibuixar_cares(self, frame, cares, t):
+        for i, (x, y, w, h) in enumerate(cares):
+            color_viu = pols_color(t + i*0.7, COLOR_CAIXA, (0, 255, 120))
+            overlay   = frame.copy()
+            cv2.rectangle(overlay, (x, y), (x+w, y+h), color_viu, -1)
             cv2.addWeighted(overlay, 0.08, frame, 0.92, 0, frame)
+            cantonades_hud(frame, x, y, w, h, color_viu, tam=22, gruix=3)
 
-            # Esquinas estilo HUD
-            esquinas_cara(frame, x, y, w, h, color_vivo, tam=22, grosor=3)
+            label    = f"PERSONA {i+1}"
+            tw, th   = text_mida(label, 18)
+            lx       = x + w//2 - tw//2
+            ly       = (y - th - 12) if y > th + 20 else (y + h + 8)
+            cv2.rectangle(frame, (lx-6, ly-4), (lx+tw+6, ly+th+4), (10, 10, 20), -1)
+            cv2.rectangle(frame, (lx-6, ly-4), (lx+tw+6, ly+th+4), color_viu, 1)
+            text_unicode(frame, label, (lx, ly), 18, color_viu)
 
-            # Etiqueta "PERSONA N"
-            label = f"PERSONA {i+1}"
-            fs = 0.55
-            (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_DUPLEX, fs, 1)
-            lx = x + w//2 - tw//2
-            ly = y - 10 if y > 30 else y + h + 22
+    def dibuixar_hud(self, frame, n_suavitzat, t):
+        H, W      = frame.shape[:2]
+        t_elapsed = time.time() - self.t_inici
+        m, s      = divmod(int(t_elapsed), 60)
 
-            # Fondo etiqueta
-            cv2.rectangle(frame, (lx-6, ly-th-4), (lx+tw+6, ly+4),
-                          (10, 10, 20), -1)
-            cv2.rectangle(frame, (lx-6, ly-th-4), (lx+tw+6, ly+4),
-                          color_vivo, 1)
-            texto_sombra(frame, label, (lx, ly), fs, color_vivo, grosor=1)
+        # ── Panel comptador central ───────────────────────────
+        pw, ph = 360, 125
+        px     = W//2 - pw//2
+        py     = 12
+        panel_hud(frame, px, py, pw, ph, alpha=0.72)
 
-    # ─── HUD PRINCIPAL ───────────────────────
+        subtit   = "PERSONES DETECTADES"
+        tw_s, _  = text_mida(subtit, 20)
+        text_unicode(frame, subtit, (px + pw//2 - tw_s//2, py + 10), 20, (160, 160, 210))
 
-    def dibujar_hud(self, frame, n_suavizado, t):
-        H, W = frame.shape[:2]
-        t_elapsed = time.time() - self.t_inicio
-        m, s = divmod(int(t_elapsed), 60)
+        num_txt  = str(n_suavitzat)
+        color_n  = pols_color(t, COLOR_TEXTO_N, (0, 200, 255), velocitat=1.5) \
+                   if n_suavitzat > 0 else (80, 80, 120)
+        tw_n, th_n = text_mida(num_txt, 88)
+        text_unicode(frame, num_txt,
+                     (px + pw//2 - tw_n//2, py + ph - th_n - 6),
+                     88, color_n)
 
-        # ── Panel contador central (arriba) ──────────────────
-        pw, ph = 340, 110
-        px = W//2 - pw//2
-        py = 12
-        panel_hud(frame, px, py, pw, ph, alpha=0.7)
+        # ── Panel lateral esquerra ────────────────────────────
+        panel_hud(frame, 10, 12, 210, 122, alpha=0.68)
+        text_unicode(frame, "DAW",  (22, 16),  22, (120, 180, 255))
+        text_unicode(frame, "FIRA FP", (22, 46),  30, COLOR_ACCENT)
+        text_unicode(frame, f"MAX: {self.max_cares}", (22, 84),  22, (200, 200, 200))
+        text_unicode(frame, f"{m:02d}:{s:02d}",        (22, 108), 20, (100, 200, 100))
 
-        # Número grande
-        num_txt  = str(n_suavizado)
-        color_n  = pulso_color(t, COLOR_TEXTO_N, (0, 200, 255), velocidad=1.5) if n_suavizado > 0 else (80, 80, 120)
-        escala_n = 3.5 if n_suavizado < 10 else 2.8
-        (nw, nh), _ = cv2.getTextSize(num_txt, cv2.FONT_HERSHEY_DUPLEX, escala_n, 3)
-        texto_sombra(frame, num_txt, (px + pw//2 - nw//2, py + ph - 18), escala_n, color_n, grosor=3)
+        # ── FPS baix dreta ────────────────────────────────────
+        fps_txt    = f"FPS {self.fps_real:.0f}"
+        tw_f, th_f = text_mida(fps_txt, 17)
+        text_unicode(frame, fps_txt, (W - tw_f - 10, H - th_f - 44),
+                     17, (70, 70, 70), sombra=False)
 
-        # Etiqueta
-        etq = "PERSONAS DETECTADAS"
-        (ew, _), _ = cv2.getTextSize(etq, cv2.FONT_HERSHEY_DUPLEX, 0.5, 1)
-        texto_sombra(frame, etq, (px + pw//2 - ew//2, py+22), 0.5, (160,160,200), grosor=1)
+        # ── Missatge si no hi ha ningú ────────────────────────
+        if n_suavitzat == 0:
+            msg      = "APROPA'T I SALUDA!"
+            tw_m, th_m = text_mida(msg, 52)
+            alpha_b  = (np.sin(t * 2.5) + 1) / 2
+            cb       = tuple(int(c * alpha_b) for c in (0, 255, 180))
+            text_unicode(frame, msg, (W//2 - tw_m//2, H//2 - th_m//2), 52, cb)
 
-        # ── Panel info lateral izquierdo ──────────────────
-        panel_hud(frame, 10, 12, 190, 115, alpha=0.65)
-        texto_sombra(frame, "1er DAW",      (22, 38),  0.55, (120,180,255))
-        texto_sombra(frame, "FERIA FP",     (22, 62),  0.75, COLOR_ACENTO, grosor=2)
-        texto_sombra(frame, f"MAX: {self.max_caras}", (22, 92), 0.65, (200,200,200))
-        texto_sombra(frame, f"{m:02d}:{s:02d}",       (22, 115), 0.55, (100,200,100))
+        # ── Barra inferior amb ticker ─────────────────────────
+        cy = H - 42
+        panel_hud(frame, 0, cy, W, 42, alpha=0.65)
+        ticker   = ("  IES Blasco Iba\u00F1ez = Apropa't  \u2022  Python + OpenCV  \u2022  "
+                    "Detecci\u00f3 de cares en temps real  \u2022  "
+                    "IA aplicada  \u2022  DAW  \u2022  Fira FP  ")
+        tw_t, th_t = text_mida(ticker, 20)
+        vel      = 80
+        desp     = int((t_elapsed * vel) % (W + tw_t))
+        text_unicode(frame, ticker,
+                     (W - desp + 10, cy + (42 - th_t) // 2),
+                     20, (100, 200, 255))
 
-        # ── Panel FPS (abajo derecha) ─────────────────────
-        fps_txt = f"FPS {self.fps_real:.0f}"
-        texto_sombra(frame, fps_txt, (W-95, H-15), 0.45, (80,80,80), grosor=1)
-
-        # ── Barra inferior de créditos ────────────────────
-        cy = H - 38
-        panel_hud(frame, 0, cy, W, 38, alpha=0.6)
-        msg = "  Blasco Ibañez = Acosta't  •  Python + OpenCV  •  Detecció de cares en temps real  •  IA aplicada  "
-        # Efecto scroll del texto
-        vel   = 80   # px/s
-        desp  = int((t_elapsed * vel) % (W + len(msg)*9)) 
-        texto_sombra(frame, msg, (W - desp + 20, cy+26), 0.5, (100, 200, 255), grosor=1)
-
-        # ── Mensaje de bienvenida si no hay nadie ─────────────────
-        if n_suavizado == 0:
-            bw_txt = "ACOSTA'T I SALUDA!"
-            (bw, bh), _ = cv2.getTextSize(bw_txt, cv2.FONT_HERSHEY_DUPLEX, 1.4, 2)
-            bx = W//2 - bw//2
-            by = H//2
-            alpha_blink = (np.sin(t * 2.5) + 1) / 2
-            color_blink = tuple(int(c * alpha_blink) for c in (0, 255, 180))
-            texto_sombra(frame, bw_txt, (bx, by), 1.4, color_blink, grosor=2)
-
-        # ── Efecto: líneas de scan sutiles ───────────────────
+        # ── Línies de scan ────────────────────────────────────
         for yy in range(0, H, 4):
             cv2.line(frame, (0, yy), (W, yy), (0, 0, 0), 1)
-        # Viñeta
-        vignette = np.zeros_like(frame, dtype=np.uint8)
-        for i in range(80):
-            alpha_v = int(180 * (1 - i/80)**2)
-            cv2.rectangle(vignette, (i, i), (W-i, H-i), (0,0,0), 1)
-        frame[:] = cv2.addWeighted(frame, 1.0, vignette, 0.003, 0)
-
-    # ─── BUCLE PRINCIPAL ─────────────────────
 
     def run(self):
-        nombre_ventana = "FIRA FP - Detector de Cares | DAW"
-        cv2.namedWindow(nombre_ventana, cv2.WINDOW_NORMAL)
-        cv2.resizeWindow(nombre_ventana, ANCHO_VENTANA, ALTO_VENTANA)
+        nom = "FIRA FP - Detector de Cares | DAW"
+        cv2.namedWindow(nom, cv2.WINDOW_NORMAL)
+        cv2.resizeWindow(nom, ANCHO_VENTANA, ALTO_VENTANA)
 
         while True:
             ret, frame = self.cap.read()
             if not ret:
-                print("[ERROR] No se puede leer frame de la cámara.")
+                print("[ERROR] No es pot llegir el frame de la camara.")
                 break
 
-            # Voltear horizontalmente (efecto espejo natural)
             frame = cv2.flip(frame, 1)
+            t     = time.time()
+            t_rel = t - self.t_inici
 
-            t = time.time()
-
-            # FPS
-            self.fps_real = 1.0 / max(t - self.t_frame_prev, 1e-9)
+            self.fps_real     = 1.0 / max(t - self.t_frame_prev, 1e-9)
             self.t_frame_prev = t
-            t_rel = t - self.t_inicio
 
-            # Detección
-            caras = self.detectar(frame)
-            n_raw = len(caras)
-            n_suavizado = self.suavizar_conteo(n_raw)
+            cares       = self.detectar(frame)
+            n_suavitzat = self.suavitzar(len(cares))
 
-            if n_suavizado > self.max_caras:
-                self.max_caras = n_suavizado
+            if n_suavitzat > self.max_cares:
+                self.max_cares = n_suavitzat
 
-            # Dibujar
-            self.dibujar_caras(frame, caras, t_rel)
-            self.dibujar_hud(frame, n_suavizado, t_rel)
+            self.dibuixar_cares(frame, cares, t_rel)
+            self.dibuixar_hud(frame, n_suavitzat, t_rel)
 
-            cv2.imshow(nombre_ventana, frame)
+            cv2.imshow(nom, frame)
 
-            # Teclas
             key = cv2.waitKey(1) & 0xFF
-            if key in (ord('q'), ord('Q'), 27):   # Q o ESC
+            if key in (ord('q'), ord('Q'), 27):
                 break
             elif key in (ord('f'), ord('F')):
                 self.pantalla_comp = not self.pantalla_comp
                 prop = cv2.WND_PROP_FULLSCREEN
                 modo = cv2.WINDOW_FULLSCREEN if self.pantalla_comp else cv2.WINDOW_NORMAL
-                cv2.setWindowProperty(nombre_ventana, prop, modo)
+                cv2.setWindowProperty(nom, prop, modo)
             elif key in (ord('r'), ord('R')):
-                self.max_caras = 0
+                self.max_cares = 0
                 self.historial = []
-                print("[INFO] Contador máximo reseteado.")
+                print("[INFO] Comptador maxim reiniciat.")
 
         self.cap.release()
         cv2.destroyAllWindows()
-        print(f"\n[FIN] Màxim de persones detectades en sessió: {self.max_caras}")
+        print(f"\n[FI] Maxim de persones detectades: {self.max_cares}")
 
-
-# ──────────────────────────────────────────────
-#  PUNTO DE ENTRADA
-# ──────────────────────────────────────────────
 
 if __name__ == "__main__":
-    app = DetectorCarasFeria()
+    app = DetectorCaresFira()
     app.run()
